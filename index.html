@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Real-Time Raspberry Pi GPS Tracker</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body,
+        html {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            width: 100%;
+            overflow: hidden;
+            font-family: 'Inter', sans-serif;
+        }
+
+        #map {
+            height: 100%;
+            width: 100%;
+        }
+
+        .custom-loader {
+            width: 50px;
+            height: 50px;
+            border-radius: 50%;
+            background: conic-gradient(#0000 10%, #4f46e5);
+            -webkit-mask: radial-gradient(farthest-side, #0000 calc(100% - 8px), #000 0);
+            animation: s3 1s infinite linear;
+        }
+
+        @keyframes s3 {
+            to {
+                transform: rotate(1turn)
+            }
+        }
+
+        /* Modal specific styles */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5);
+            display: none;
+            /* Hidden by default */
+            align-items: center;
+            justify-content: center;
+            z-index: 50;
+        }
+
+        .modal-content {
+            background-color: white;
+            padding: 2rem;
+            border-radius: 0.5rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            width: 90%;
+            max-width: 400px;
+            position: relative;
+        }
+    </style>
+</head>
+
+<body class="bg-gray-100">
+
+    <script>
+        const __firebase_config = {
+            apiKey: "AIzaSyCxRZO2QZR7f8ZLwM6lRlKt_HhAeJFK-OE",
+            authDomain: "teshhkdhsdkg.firebaseapp.com",
+            databaseURL: "https://teshhkdhsdkg-default-rtdb.firebaseio.com",
+            projectId: "teshhkdhsdkg",
+            storageBucket: "teshhkdhsdkg.firebasestorage.app",
+            messagingSenderId: "892356486183",
+            appId: "1:892356486183:web:89249e8324169af1745a02",
+            measurementId: "G-1PMYV831M6"
+        };
+        const __app_id = "default-app-id";
+    </script>
+
+    <nav class="absolute top-0 left-0 right-0 z-10 bg-white/80 backdrop-blur-sm p-4 shadow-lg">
+        <div class="flex items-center justify-between max-w-7xl mx-auto">
+            <div class="flex items-center space-x-2">
+                <span class="text-xl font-bold text-indigo-600">RPi</span>
+                <span class="text-xl font-bold text-gray-800">GPS Tracker</span>
+            </div>
+            <div class="flex items-center space-x-4">
+                <span id="status-text" class="text-gray-600 font-medium text-sm">Initializing...</span>
+                <div id="status-indicator" class="w-4 h-4 rounded-full bg-yellow-400 cursor-pointer"
+                    title="Connecting..."></div>
+            </div>
+        </div>
+    </nav>
+
+    <div id="map"></div>
+
+    <div class="absolute bottom-4 right-4 z-10 flex space-x-2">
+        <button id="toggle-map-btn"
+            class="bg-gray-600 text-white px-4 py-2 rounded-lg shadow-md hover:bg-gray-700 transition-colors focus:outline-none focus:ring-2 focus:ring-gray-500 focus:ring-opacity-50">Toggle
+            Map View</button>
+        <button id="recenter-btn"
+            class="bg-indigo-600 text-white px-4 py-2 rounded-lg shadow-md hover:bg-indigo-700 transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500 focus:ring-opacity-50">Recenter
+            Map</button>
+    </div>
+
+    <div id="status-modal" class="modal-overlay">
+        <div class="modal-content">
+            <button id="modal-close-x"
+                class="absolute top-2 right-2 text-gray-400 hover:text-gray-600 focus:outline-none">
+                <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24"
+                    stroke="currentColor">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12" />
+                </svg>
+            </button>
+            <h2 id="modal-title" class="text-xl font-bold text-gray-800 mb-2">Status</h2>
+            <p id="modal-message" class="text-gray-600 mb-4">Initializing...</p>
+            <div class="mt-4 text-right">
+                <button id="modal-close-btn"
+                    class="bg-gray-200 text-gray-800 px-4 py-2 rounded-lg hover:bg-gray-300 focus:outline-none">Close</button>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        const GOOGLE_MAPS_API_KEY = "AIzaSyDLsn50FV_drfQgHFpQ11_ngdW9RU-JJrI";
+
+        let map;
+        let marker;
+        let lastKnownPosition = null;
+        const INITIAL_POSITION = { lat: 12.926356537406548, lng: 77.52672061028593 };
+
+        const statusIndicator = document.getElementById('status-indicator');
+        const statusText = document.getElementById('status-text');
+        const recenterBtn = document.getElementById('recenter-btn');
+        const toggleMapBtn = document.getElementById('toggle-map-btn');
+        const statusModal = document.getElementById('status-modal');
+        const modalCloseXBtn = document.getElementById('modal-close-x');
+        const modalCloseBtn = document.getElementById('modal-close-btn');
+        const modalTitle = document.getElementById('modal-title');
+        const modalMessage = document.getElementById('modal-message');
+
+        function showModal(title, message) {
+            modalTitle.textContent = title;
+            modalMessage.textContent = message;
+            statusModal.style.display = 'flex';
+        }
+
+        function hideModal() {
+            statusModal.style.display = 'none';
+        }
+
+        function updateStatus(color, title, text) {
+            statusIndicator.className = `w-4 h-4 rounded-full ${color} cursor-pointer`;
+            statusIndicator.title = title;
+            if (text) statusText.textContent = text;
+        }
+
+        function initMap() {
+            map = new google.maps.Map(document.getElementById("map"), {
+                zoom: 12,
+                center: INITIAL_POSITION,
+                // FIX: Set the default map type to satellite
+                mapTypeId: "satellite",
+                mapId: "YOUR_MAP_ID_HERE",
+                disableDefaultUI: true,
+                zoomControl: true,
+                mapTypeControl: true,
+                streetViewControl: false,
+                fullscreenControl: true
+            });
+
+            marker = new google.maps.marker.AdvancedMarkerElement({
+                map: map,
+                position: INITIAL_POSITION,
+                title: "Device Location",
+            });
+
+            recenterBtn.addEventListener('click', () => {
+                const positionToRecenter = lastKnownPosition || INITIAL_POSITION;
+                map.panTo(positionToRecenter);
+                map.setZoom(18);
+            });
+
+            toggleMapBtn.addEventListener('click', () => {
+                const currentMapType = map.getMapTypeId();
+                if (currentMapType === 'roadmap') {
+                    map.setMapTypeId('satellite');
+                    toggleMapBtn.textContent = 'Toggle Roadmap View';
+                } else {
+                    map.setMapTypeId('roadmap');
+                    toggleMapBtn.textContent = 'Toggle Satellite View';
+                }
+            });
+
+            statusIndicator.addEventListener('click', () => {
+                const title = statusIndicator.title;
+                const message = statusText.textContent;
+                showModal(title, message);
+            });
+
+            modalCloseXBtn.addEventListener('click', hideModal);
+            modalCloseBtn.addEventListener('click', hideModal);
+
+            initializeFirebase();
+        }
+
+        function initializeFirebase() {
+            try {
+                const firebaseConfig = typeof __firebase_config !== 'undefined' ? __firebase_config : {};
+                if (Object.keys(firebaseConfig).length === 0) {
+                    const errorMessage = 'Firebase configuration is missing. Please set it up.';
+                    console.error(errorMessage);
+                    updateStatus('bg-red-500', 'Error', 'Connection Error');
+                    modalTitle.textContent = 'Connection Error';
+                    modalMessage.textContent = errorMessage;
+                    return;
+                }
+
+                const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+                const app = initializeApp(firebaseConfig);
+                const auth = getAuth(app);
+                const db = getFirestore(app);
+
+                updateStatus('bg-yellow-400', 'Authenticating...', 'Connecting...');
+
+                onAuthStateChanged(auth, user => {
+                    if (user) {
+                        listenForLocationUpdates(db, appId, user.uid);
+                    }
+                });
+
+                signInAnonymously(auth).catch(error => {
+                    const errorMessage = `Authentication Failed: ${error.message}`;
+                    console.error(errorMessage);
+                    updateStatus('bg-red-500', 'Error', 'Connection Error');
+                    modalTitle.textContent = 'Connection Error';
+                    modalMessage.textContent = errorMessage;
+                });
+
+            } catch (error) {
+                const errorMessage = `Initialization Failed: ${error.message}`;
+                console.error(errorMessage);
+                updateStatus('bg-red-500', 'Error', 'Connection Error');
+                modalTitle.textContent = 'Connection Error';
+                modalMessage.textContent = errorMessage;
+            }
+        }
+
+        function listenForLocationUpdates(db, appId, userId) {
+            const documentPath = `/artifacts/${appId}/public/data/locations/raspberrypi-tracker`;
+            const locationDocRef = doc(db, documentPath);
+
+            updateStatus('bg-yellow-400', 'Waiting for Data...', 'Waiting for GPS...');
+
+            onSnapshot(locationDocRef, (doc) => {
+                if (doc.exists()) {
+                    const data = doc.data();
+                    const { latitude, longitude, timestamp } = data;
+
+                    if (typeof latitude === 'number' && typeof longitude === 'number') {
+                        updateStatus('bg-green-500', 'Live', 'Live');
+
+                        console.group("Live GPS Data");
+                        console.log("Latitude:", latitude.toFixed(6));
+                        console.log("Longitude:", longitude.toFixed(6));
+                        console.log("Last Update:", new Date(timestamp.seconds * 1000).toLocaleString());
+                        console.groupEnd();
+
+                        lastKnownPosition = { lat: latitude, lng: longitude };
+
+                        const newPosition = new google.maps.LatLng(latitude, longitude);
+                        marker.position = newPosition;
+                        map.panTo(newPosition);
+                        map.setZoom(18);
+
+                    } else {
+                        const errorMessage = 'Received invalid location data from Firestore.';
+                        console.warn(errorMessage);
+                        updateStatus('bg-yellow-400', 'Warning', 'Invalid Data');
+                    }
+                } else {
+                    const errorMessage = `No document found at ${documentPath}.`;
+                    console.warn(errorMessage);
+                    updateStatus('bg-orange-400', 'No Data', 'No Data');
+                }
+            }, (error) => {
+                const errorMessage = `Firestore listener error: ${error.message}`;
+                console.error(errorMessage);
+                updateStatus('bg-red-500', 'Error', 'Connection Error');
+                modalTitle.textContent = 'Connection Error';
+                modalMessage.textContent = errorMessage;
+            });
+        }
+
+        function loadGoogleMapsScript() {
+            if (!GOOGLE_MAPS_API_KEY || GOOGLE_MAPS_API_KEY === "YOUR_GOOGLE_MAPS_API_KEY") {
+                const errorMessage = 'Google Maps API key is missing. Please add it to the script.';
+                console.error(errorMessage);
+                updateStatus('bg-red-500', 'Error', 'Connection Error');
+                modalTitle.textContent = 'Connection Error';
+                modalMessage.textContent = errorMessage;
+                return;
+            }
+            const script = document.createElement("script");
+            script.src = `https://maps.googleapis.com/maps/api/js?key=${GOOGLE_MAPS_API_KEY}&callback=initMap&v=beta&libraries=maps,marker&loading=async`;
+            script.async = true;
+            script.defer = true;
+            window.initMap = initMap;
+            document.head.appendChild(script);
+            script.onerror = () => {
+                const errorMessage = 'Failed to load Google Maps script. Check your API key and network.';
+                console.error(errorMessage);
+                updateStatus('bg-red-500', 'Error', 'Connection Error');
+                modalTitle.textContent = 'Connection Error';
+                modalMessage.textContent = errorMessage;
+            }
+        }
+
+        window.onload = loadGoogleMapsScript;
+    </script>
+</body>
+
+</html>
